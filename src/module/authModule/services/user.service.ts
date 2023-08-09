@@ -13,7 +13,7 @@ class UserService {
         role,
         profileImg,
         phone,
-        isKycDone,
+       // isKycDone,
         parentUserId,
         subRoleId,
       } = user;
