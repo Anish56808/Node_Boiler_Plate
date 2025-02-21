@@ -8,10 +8,17 @@ import {
   HasMany,
   BelongsTo,
   ForeignKey,
+  CreatedAt,
+  UpdatedAt,
+  DeletedAt,
 } from 'sequelize-typescript';
 import { v4 as uuidv4 } from 'uuid';
 
-@Table({ tableName: 'user' })
+@Table({
+  tableName: 'user',
+  timestamps: true, // Ensures `createdAt` and `updatedAt` are managed by Sequelize
+  paranoid: true,  // Enables soft deletion (`deletedAt` will be auto-managed)
+})
 export class User extends Model<User> {
   @PrimaryKey
   @Default(uuidv4)
@@ -85,20 +92,6 @@ export class User extends Model<User> {
   role: string;
 
   @Column({
-    allowNull: true,
-    type: DataTypes.DATE,
-    field: 'deleted_at',
-  })
-  deletedAt: Date;
-
-  @Column({
-    allowNull: true,
-    type: DataTypes.UUID,
-    field: 'deleted_by',
-  })
-  deletedBy: string;
-
-  @Column({
     type: DataTypes.STRING(500),
     field: 'profile_img',
     allowNull: true,
@@ -115,4 +108,18 @@ export class User extends Model<User> {
 
   @BelongsTo(() => User)
   parentUser: User;
+
+  // Auto-managed timestamps
+  @CreatedAt
+  @Column({ type: DataTypes.DATE, field: 'created_at' })
+  createdAt: Date;
+
+  @UpdatedAt
+  @Column({ type: DataTypes.DATE, field: 'updated_at' })
+  updatedAt: Date;
+
+  // Soft deletion timestamp (if `paranoid: true`)
+  @DeletedAt
+  @Column({ type: DataTypes.DATE, field: 'deleted_at', allowNull: true })
+  deletedAt: Date;
 }
