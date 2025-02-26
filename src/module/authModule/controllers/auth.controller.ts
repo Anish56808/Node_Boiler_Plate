@@ -6,170 +6,161 @@ import { config } from '../../../config/config';
 import { User } from '../../../models/User/user';
 import {
   generatePassword,
-  isNullOrUndefined,
-  isValidGuid,
 } from '../../../common/utility';
 import { redisService } from '../../../services/common/redisService';
 import { userService } from '../services/user.service';
 
 class AuthController {
-  async register(req: any, res: any, next: any) {
+
+  async handleRequest(req: any, res: any, next: any, handler: any) {
     try {
+      await handler(req, res, next);
+    } catch (err) {
+      console.error('AuthController Error:', err);
+      next(err);
+    }
+  }
+
+  async register(req: any, res: any, next: any) {
+    this.handleRequest(req, res, next, async () => {
       const { email, password, username } = req.body;
       const passwordHash = await passwordService.hashPassword(password);
+
       const user = await User.create({
         email: email.toLowerCase(),
         password: passwordHash,
-        username: username,
+        username,
       });
-      const token = await jwtService.generateToken({
-        userId: user.dataValues.userId,
-        username: user.dataValues.username,
-        email: user.dataValues.email,
+
+      const tokenPayload = {
+        userId: user.userId,
+        username: user.username,
+        email: user.email,
         role: user.role,
-        profileImg: user.profileImg,
-        phone: user.phone,
-      });
-      await tokenService.setToken(
-        user.dataValues.userId,
-        token,
-        config.authConfig.tokenExpiry
-      );
+        profileImg: user.profileImg || null,
+        phone: user.phone || null,
+      };
+
+      const token = await jwtService.generateToken(tokenPayload);
+      await tokenService.setToken(user.userId, token, config.authConfig.tokenExpiry);
+
       res.locals.response = {
-        body: {
-          data: {
-            user: {
-              token: token,
-            },
-          },
-        },
+        body: { data: { token } },
         message: stringConstants.userControllerMessage.REGISTERED,
       };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
+
   async login(req: any, res: any, next: any) {
-    try {
+    this.handleRequest(req, res, next, async () => {
       const { email } = req.body;
-      const { role, isKycDone, phone } = res.locals.request.user;
-      let data = {};
-      const token = await userService.createLoginToken(
-        res.locals.request.user,
-        email
-      );
-      data = {
-        token: token,
-        isKycDone: isKycDone,
-        role: role,
-      };
+      const user = res.locals.request.user;
+
+      if (!user) {
+        return next(new Error('User not found'));
+      }
+
+      const token = await userService.createLoginToken(user, email);
 
       res.locals.response = {
-        body: {
-          data: {
-            user: data,
-          },
-        },
+        body: { data: { token, isKycDone: user.isKycDone, role: user.role } },
         message: stringConstants.userControllerMessage.LOGGED_IN,
       };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
+
   async logout(req: any, res: any, next: any) {
-    try {
-      await tokenService.deleteToken(res.user.userId);
-      res.locals.response = {
-        message: stringConstants.userControllerMessage.LOGGED_OUT,
-      };
+    this.handleRequest(req, res, next, async () => {
+      const user = res.locals.request.user;
+      if (user) {
+        await tokenService.deleteToken(user.userId);
+      }
+      res.locals.response = { message: stringConstants.userControllerMessage.LOGGED_OUT };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
+
   async forgotPassword(req: any, res: any, next: any) {
-    try {
-      const { email } = req.body;
-      const { userId, username } = res.locals.request.user;
+    this.handleRequest(req, res, next, async () => {
+      const user = res.locals.request.user;
+      if (!user) {
+        return next(new Error('User not found for forgot password request'));
+      }
+
       res.locals.response = {
-        body: {
-          data: {
-            name: username,
-          },
-        },
+        body: { data: { name: user.username } },
         message: stringConstants.userControllerMessage.VERIFICATION_MAIL_SENT,
       };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
 
   async verifyOtp(req: any, res: any, next: any) {
-    try {
+    this.handleRequest(req, res, next, async () => {
       const { email } = req.body;
       const verificationCode = generatePassword();
+
       await redisService.delete(email);
-      await redisService.setWithExpiry(
-        email,
-        verificationCode,
-        config.otpConfig.otpExpiry
-      );
+      await redisService.setWithExpiry(email, verificationCode, config.otpConfig.otpExpiry);
+
       res.locals.response = {
         message: stringConstants.genericMessage.OTP_VERIFIED_SUCCESSFULLY,
         body: { data: { code: verificationCode } },
       };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
+
   async resetPassword(req: any, res: any, next: any) {
-    try {
+    this.handleRequest(req, res, next, async () => {
       const { new_password, email } = req.body;
-      const { password, oldPasswordOne, userId } = res.locals.request.user;
+      const user = res.locals.request.user;
+
+      if (!user) {
+        return next(new Error('User not found for reset password request'));
+      }
+
       const passwordHash = await passwordService.hashPassword(new_password);
       await redisService.delete(email);
+
       await User.update(
         {
           password: passwordHash,
-          oldPasswordOne: password,
-          oldPasswordTwo: oldPasswordOne,
+          oldPasswordOne: user.password,
+          oldPasswordTwo: user.oldPasswordOne,
         },
-        { where: { email: email, userId: userId } }
+        { where: { email, userId: user.userId } }
       );
-      res.locals.response = {
-        message: stringConstants.userControllerMessage.RESET_PASSWORD,
-      };
+
+      res.locals.response = { message: stringConstants.userControllerMessage.RESET_PASSWORD };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
 
   async changePassword(req: any, res: any, next: any) {
-    try {
+    this.handleRequest(req, res, next, async () => {
       const { new_password } = req.body;
+      const user = res.locals.request.user;
+
+      if (!user) {
+        return next(new Error('User not found for change password request'));
+      }
+
       const hashPassword = await passwordService.hashPassword(new_password);
-      const { password, oldPasswordOne, userId } = res.locals.request.user;
       await User.update(
         {
           password: hashPassword,
-          oldPasswordOne: password,
-          oldPasswordTwo: oldPasswordOne,
+          oldPasswordOne: user.password,
+          oldPasswordTwo: user.oldPasswordOne,
         },
-        { where: { email: res.user.email, userId: userId } }
+        { where: { email: user.email, userId: user.userId } }
       );
 
-      res.locals.response = {
-        message: stringConstants.userControllerMessage.PASSWORD_CHANGED,
-      };
+      res.locals.response = { message: stringConstants.userControllerMessage.PASSWORD_CHANGED };
       next();
-    } catch (err) {
-      next(err);
-    }
+    });
   }
 }
 
